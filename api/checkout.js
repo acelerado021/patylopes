@@ -1,6 +1,7 @@
 const { calcular } = require('../lib/melhorenvio');
 const { enviarPedido } = require('../lib/pedidos');
 const envio = require('../lib/envio');
+const { empacotar } = require('../lib/dados');
 
 const soNumeros = (v) => String(v || '').replace(/\D/g, '');
 const centavos = (v) => Math.round(Number(v) * 100);
@@ -106,7 +107,19 @@ module.exports = async (req, res) => {
   }
   // A InfinitePay pode trocar o número do pedido por outro no aviso. Por isso o nosso vai junto,
   // no endereço do aviso, e o webhook lê dali qual etiqueta pagar.
-  const urlWebhook = `${site}/api/webhook?ref=${encodeURIComponent(pedido)}`;
+  // Dados para os e-mails de compra, que vão junto e assinados no endereço do aviso.
+  const resumo = {
+    n: String(c.nome).trim().slice(0, 80),
+    e: String(c.email).trim().slice(0, 120),
+    t: tel,
+    q: qtd,
+    f: frete ? frete.nome : '',
+    p: frete ? frete.prazo : '',
+    a: [`${c.rua}, ${c.numero}`, c.complemento, c.bairro, `${c.cidade}/${String(c.uf).toUpperCase()}`, cep.replace(/(\d{5})(\d{3})/, '$1-$2')]
+      .filter(Boolean).join(' - ').slice(0, 220),
+  };
+  const pac = empacotar(pedido, resumo);
+  const urlWebhook = `${site}/api/webhook?ref=${encodeURIComponent(pedido)}&d=${pac.d}&s=${pac.s}`;
 
   const base = {
     handle,

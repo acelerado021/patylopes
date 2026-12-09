@@ -37,43 +37,8 @@ function assinaturaOk(texto, json, recebida, segredo) {
   });
 }
 
-function baseME() {
-  return process.env.ME_SANDBOX === 'true' ? 'https://sandbox.melhorenvio.com.br' : 'https://melhorenvio.com.br';
-}
-
-async function buscarPedido(id) {
-  const r = await fetch(`${baseME()}/api/v2/me/orders/${encodeURIComponent(id)}`, {
-    headers: {
-      Authorization: `Bearer ${process.env.ME_TOKEN}`,
-      Accept: 'application/json',
-      'User-Agent': `Alem do Silencio (${process.env.ME_CONTATO || 'contato@exemplo.com'})`,
-    },
-  });
-  if (!r.ok) throw new Error(`Melhor Envio ${r.status}`);
-  return r.json();
-}
-
-function primeiroNome(nome) {
-  const p = String(nome || '').trim().split(/\s+/)[0] || '';
-  return p ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : '';
-}
-
-function montarEmail(nome, codigo, link) {
-  const ola = nome ? `Olá, ${esc(nome)}!` : 'Olá!';
-  const bloco = codigo
-    ? `<p style="margin:0 0 6px"><b>Código de rastreio:</b> ${esc(codigo)}</p>
-       <p style="margin:0 0 16px"><b>Acompanhe aqui:</b> <a href="${esc(link)}" style="color:#6e0f2b">${esc(link)}</a></p>
-       <p style="margin:0 0 16px">O rastreio costuma começar a atualizar em até 1 dia útil depois da postagem, então, se ainda aparecer "sem informações", é só aguardar um pouco.</p>`
-    : `<p style="margin:0 0 16px">Você pode acompanhar a entrega pelo e-mail de rastreio do Melhor Envio. O código aparece lá assim que a transportadora liberar.</p>`;
-  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.6;color:#3b1520;max-width:560px;margin:0 auto;padding:24px">
-<p style="margin:0 0 16px">${ola}</p>
-<p style="margin:0 0 16px">Tenho uma boa notícia: o seu exemplar de <b>Além do Silêncio</b> acabou de ser postado e já está a caminho de você.</p>
-${bloco}
-<p style="margin:0 0 16px">Eu escrevi este livro com o coração aberto, para que ninguém precise carregar a dor em silêncio. Obrigada por levar essa história para a sua casa!</p>
-<p style="margin:0 0 16px"><b>Um convite especial:</b> quando o livro chegar, tire uma foto dele e me marque no Instagram <b>@soupatylopes</b>. Vou adorar ver o livro alcançando outras vidas e compartilhar nos stories!</p>
-<p style="margin:0">Com carinho,<br><b>Paty Lopes</b></p></div>`;
-  return html;
-}
+const posvenda = require('../lib/posvenda');
+const emails = require('../lib/emails');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido' });
@@ -92,7 +57,10 @@ module.exports = async (req, res) => {
   }
 
   try {
-    if (json.event !== 'order.posted' || !json.data || !json.data.id) return res.status(200).json({ ok: true });
+    const evento = json.event;
+    if (!['order.posted', 'order.delivered'].includes(evento) || !json.data || !json.data.id) {
+      return res.status(200).json({ ok: true });
+    }
 
     // Só envia para pedidos feitos pelo site (a etiqueta leva a tag LIVRO-...). Etiquetas manuais são ignoradas.
     const tags = Array.isArray(json.data.tags) ? json.data.tags : [];
@@ -101,31 +69,22 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    const pedido = await buscarPedido(json.data.id);
-    const email = pedido && pedido.to && pedido.to.email;
-    if (!email) {
+    const pedido = await posvenda.buscarPedido(json.data.id);
+    const to = (pedido && pedido.to) || {};
+    if (!to.email) {
       console.error('Rastreio: pedido sem e-mail do cliente', json.data.id);
       return res.status(200).json({ ok: true });
     }
-    const codigo = json.data.tracking || pedido.tracking || '';
-    const link = codigo ? `https://www.melhorrastreio.com.br/rastreio/${encodeURIComponent(codigo)}` : '';
+    const nome = emails.primeiroNome(to.name);
+    const codigo = json.data.tracking || pedido.tracking || pedido.self_tracking || '';
+    const m = evento === 'order.posted' ? emails.livroPostado({ nome, codigo }) : emails.livroEntregue({ nome });
 
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: process.env.CONVITE_EMAIL_REMETENTE || 'Paty Lopes <onboarding@resend.dev>',
-        to: [email],
-        reply_to: (process.env.POSVENDA_REPLY_TO || process.env.CONVITE_EMAIL_DESTINO || '').match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g) || undefined,
-        subject: 'Seu livro já está a caminho! 📦',
-        html: montarEmail(primeiroNome(pedido.to.name), codigo, link),
-      }),
-    });
-    if (!r.ok) {
-      console.error('Rastreio: Resend recusou', r.status, await r.text());
+    const r = await emails.enviar({ para: to.email, assunto: m.assunto, html: m.html });
+    if (!r.enviado) {
+      console.error('Rastreio: e-mail não enviado', r.aviso);
       return res.status(502).json({ erro: 'Falha ao enviar' }); // o Melhor Envio tenta de novo depois
     }
-    console.log('RASTREIO ENVIADO', json.data.id, codigo ? 'com código' : 'sem código ainda');
+    console.log(evento === 'order.posted' ? 'EMAIL POSTADO ENVIADO' : 'EMAIL ENTREGUE ENVIADO', json.data.id, codigo || '');
   } catch (e) {
     console.error('Rastreio: erro', e.message);
     return res.status(502).json({ erro: 'Erro' });

@@ -35,11 +35,26 @@ A InfinitePay não tem ambiente de teste: o pagamento é real.
 3. Confira: volta ao site com "Pagamento recebido", e em Vercel > Logs aparecem "PEDIDO CRIADO" e "PEDIDO PAGO".
 4. Volte o preço verdadeiro nos dois lugares.
 
-## 4. Depois de cada venda
-- Chega o e-mail de "Nova venda" (se o Resend estiver configurado) com os dados do cliente e o link da etiqueta.
+## 4. E-mails automáticos
+Todos saem pelo Resend (`RESEND_API_KEY`), nas cores do site, com a assinatura da Paty:
+
+| Quando | Para quem | Assunto |
+|---|---|---|
+| Pagamento aprovado | Cliente | Compra confirmada! Obrigada pelo seu pedido 🤍 (resumo, endereço e, se já gerado, o código de rastreio) |
+| Pagamento aprovado | Paty (`VENDAS_EMAIL_DESTINO`) | Nova venda (dados do cliente, valor, link da etiqueta e botão do WhatsApp) |
+| Livro postado | Cliente | Seu livro já está a caminho! 📦 (código e botão de rastreio) |
+| Livro entregue | Cliente | Seu livro chegou! 🤍 (convite para marcar @soupatylopes) |
+
+Os dois primeiros funcionam mesmo sem o Melhor Envio. Os de postagem e entrega precisam do aviso do Melhor Envio:
+Melhor Envio > Integrações > Área Dev. > seu aplicativo > Novo Webhook com o endereço `https://SEU-SITE/api/rastreio`
+(eventos "pedido postado" e "pedido entregue"). Copie o segredo do aplicativo para `ME_APP_SECRET`.
+
+Sem domínio verificado no Resend, os e-mails saem de `onboarding@resend.dev` e o Resend só entrega para o e-mail da própria conta.
+Para mandar aos clientes, verifique o domínio no Resend e preencha `CONVITE_EMAIL_REMETENTE` (ex.: `Paty Lopes <contato@SEUDOMINIO.com.br>`).
+
+## 5. Depois de cada venda
 - Mantenha saldo na carteira do Melhor Envio: é dele que sai o pagamento da etiqueta.
-- Sem os `REM_*` ou sem saldo, a etiqueta é feita à mão no painel do Melhor Envio.
-- Para o aviso de postagem: no Melhor Envio, cadastre o webhook `https://SEU-SITE/api/rastreio` e copie o segredo do aplicativo para `ME_APP_SECRET`.
+- Sem os `REM_*` ou sem saldo, a etiqueta é feita à mão no painel do Melhor Envio (o e-mail de nova venda avisa).
 
 ## Segurança
 - Nunca coloque chaves dentro dos arquivos do site nem mande em conversas.
