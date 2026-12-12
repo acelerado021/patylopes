@@ -145,13 +145,25 @@ module.exports = async (req, res) => {
   try {
     // A documentação mostra dois formatos de aviso (webhook_url e webhook). Tentamos um e, se
     // a InfinitePay recusar, tentamos o outro.
-    let r = await criarLink({ ...base, webhook_url: urlWebhook });
-    if (!r.ok) r = await criarLink({ ...base, webhook: { url: urlWebhook, events: ['paid'] } });
+    // Se o endereço longo (com os dados para os e-mails) for recusado, tenta o curto, só com o número do pedido.
+    const urlCurta = `${site}/api/webhook?ref=${encodeURIComponent(pedido)}`;
+    const tentativas = [
+      { ...base, webhook_url: urlWebhook },
+      { ...base, webhook_url: urlCurta },
+      { ...base, webhook: { url: urlCurta, events: ['paid'] } },
+    ];
+    let r;
+    for (const corpo of tentativas) {
+      r = await criarLink(corpo);
+      if (r.ok && acharUrl(r.d)) break;
+      console.error('InfinitePay recusou uma tentativa:', r.status, JSON.stringify(r.d).slice(0, 500));
+    }
 
     const link = r.ok ? acharUrl(r.d) : null;
     if (!link) {
+      const motivo = r && r.d && typeof r.d === 'object' ? r.d.message || r.d.error || r.d.erro || '' : String((r && r.d) || '').slice(0, 120);
       console.error('InfinitePay não devolveu o link de pagamento:', r.status, JSON.stringify(r.d));
-      return res.status(502).json({ erro: 'Não foi possível iniciar o pagamento' });
+      return res.status(502).json({ erro: `Não foi possível iniciar o pagamento (InfinitePay ${r.status}${motivo ? `: ${motivo}` : ''})` });
     }
 
     // Guardamos os dados de entrega ligados ao número do pedido, porque o aviso de pagamento
