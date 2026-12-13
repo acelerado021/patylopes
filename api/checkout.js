@@ -32,6 +32,8 @@ function acharUrl(o) {
   return null;
 }
 
+const PARCELAS_POR_LIVRO = Math.max(1, parseInt(process.env.PARCELAS_POR_LIVRO) || 2);
+
 async function criarLink(corpo) {
   const headers = { 'Content-Type': 'application/json' };
   if (process.env.INFINITEPAY_API_KEY) headers['X-Api-Key'] = process.env.INFINITEPAY_API_KEY;
@@ -147,11 +149,19 @@ module.exports = async (req, res) => {
     // a InfinitePay recusar, tentamos o outro.
     // Se o endereço longo (com os dados para os e-mails) for recusado, tenta o curto, só com o número do pedido.
     const urlCurta = `${site}/api/webhook?ref=${encodeURIComponent(pedido)}`;
+    // Parcelas sem juros no cartão: 2 por livro (1 livro = 2x, 2 livros = 4x...), no máximo 12.
+    // A InfinitePay só aceita essa opção com a chave de API (INFINITEPAY_API_KEY).
+    const semJuros = Math.min(12, PARCELAS_POR_LIVRO * qtd);
+    const comOpcoes = process.env.INFINITEPAY_API_KEY
+      ? { options: { assured_installments: semJuros } }
+      : {};
     const tentativas = [
-      { ...base, webhook_url: urlWebhook },
-      { ...base, webhook_url: urlCurta },
-      { ...base, webhook: { url: urlCurta, events: ['paid'] } },
+      { ...base, ...comOpcoes, webhook_url: urlWebhook },
+      { ...base, ...comOpcoes, webhook_url: urlCurta },
+      { ...base, ...comOpcoes, webhook: { url: urlCurta, events: ['paid'] } },
     ];
+    // Se a InfinitePay recusar as opções de parcelamento, o pagamento sai mesmo assim, sem elas.
+    if (comOpcoes.options) tentativas.push({ ...base, webhook_url: urlWebhook });
     let r;
     for (const corpo of tentativas) {
       r = await criarLink(corpo);
