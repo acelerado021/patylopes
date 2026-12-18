@@ -47,6 +47,14 @@ module.exports = async (req, res) => {
     const m = /^LIVRO-\d+-([0-9a-f-]{36})$/i.exec(ref);
     const meId = m && envio.configurado() ? m[1] : null;
     if (meId) {
+      // Aviso repetido da InfinitePay: se a etiqueta já saiu do carrinho, este pedido já foi
+      // processado (e-mails enviados). Não faz nada de novo.
+      let antes = null;
+      try { antes = await envio.situacao(meId); } catch (e) {}
+      if (antes && antes !== 'pending' && q.forcar !== '1') {
+        console.log('Aviso repetido ignorado', ref, antes);
+        return res.status(200).json({ ok: true, repetido: true });
+      }
       try {
         pedido.etiqueta = await envio.pagarEGerar(meId);
       } catch (e) {
